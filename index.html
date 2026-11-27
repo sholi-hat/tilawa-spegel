@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1412">
+<title>Tilawa Spegel</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Inter:wght@400;600&display=swap">
+<style>
+/* Mörk, lugn studio: kameran i fokus, guld som enda accent */
+:root{--bg:#0f1412;--panel:#18201c;--line:#2c3832;--fg:#eef2ee;--muted:#9aa8a0;--accent:#c9a54a;--rec:#c0392b;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:15px Inter,system-ui,sans-serif}
+#setup{max-width:520px;margin:0 auto;padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right));display:grid;gap:14px}
+h1{margin:0;font-weight:600;font-size:22px}
+h1 span{font-family:"Amiri Quran",serif;color:var(--accent);font-weight:400;margin-inline-start:8px}
+p{margin:0;color:var(--muted);line-height:1.5}
+label{display:grid;gap:6px;color:var(--muted);font-size:13px}
+label.check{display:flex;align-items:center;gap:10px;color:var(--fg);font-size:15px}
+label.check input{width:22px;height:22px}
+select,input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--fg);width:100%}
+input[type=range]{padding:0}
+button{cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:#1a1405;border:0;font-weight:600}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#msg{color:#e8a39b;min-height:1em}
+details{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}
+summary{cursor:pointer;font-weight:600}
+details ul{margin:10px 0 0;padding-inline-start:18px;display:grid;gap:8px;color:var(--muted);line-height:1.45}
+details b{color:var(--fg);font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px;vertical-align:middle}
+.ar{font-family:"Amiri Quran",serif;font-size:20px;color:var(--fg)}
+#stage{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center}
+#cv{max-width:100%;max-height:100%;touch-action:manipulation}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:12px max(16px,env(safe-area-inset-left)) calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr;gap:8px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#bar button{padding:14px 8px;background:rgba(24,32,28,.85)}
+#rec{background:var(--rec)!important;color:#fff;border:0;font-weight:600}
+#rec.on{background:#fff!important;color:var(--rec)}
+#result{position:fixed;inset:0;background:var(--bg);display:grid;align-content:center;justify-items:center;gap:12px;padding:16px max(16px,env(safe-area-inset-left))}
+#result video{max-height:65vh;max-width:100%;border-radius:12px;background:#000}
+#result .row{width:min(420px,100%)}
+a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-radius:10px}
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <h1>Tilawa Spegel <span>تلاوة</span></h1>
+  <p>Filma dig själv medan du reciterar. Texten visas en fras i taget högst upp och kommer med i videon. När du gör en paus tonar frasen ut och nästa kommer fram.</p>
+  <label>Sura<select id="surah"></select></label>
+  <div class="row">
+    <label>Från ayah<input id="from" type="number" min="1" value="1"></label>
+    <label>Till ayah<input id="to" type="number" min="1" value="7"></label>
+  </div>
+  <div class="row">
+    <label>Visa<select id="show">
+      <option value="both" selected>Båda</option>
+      <option value="tr">Translitteration</option>
+      <option value="ar">Arabiska</option>
+    </select></label>
+    <label>Dela upp i<select id="split">
+      <option value="phrase" selected>Fraser</option>
+      <option value="ayah">Hela ayat</option>
+    </select></label>
+  </div>
+  <div class="row">
+    <label>Nästa fras<select id="advance">
+      <option value="auto" selected>När jag pausar</option>
+      <option value="tap">När jag trycker</option>
+    </select></label>
+    <label>Paus innan byte: <span id="pauseVal">0.6 s</span><input id="pause" type="range" min="0.3" max="2" step="0.1" value="0.6"></label>
+  </div>
+  <label>Textstorlek<input id="size" type="range" min="5" max="11" value="7"></label>
+  <label class="check"><input id="tips" type="checkbox" checked> Visa tajwid-tips under texten</label>
+  <button id="go" class="primary">Starta kameran</button>
+  <div id="msg"></div>
+
+  <details open>
+    <summary>Färgerna (tajwid)</summary>
+    <ul id="legend"></ul>
+  </details>
+
+  <details>
+    <summary>Pausmärken: var du andas</summary>
+    <ul>
+      <li><span class="ar">ۘ</span> <b>Stanna här.</b> Att fortsätta kan ändra betydelsen.</li>
+      <li><span class="ar">ۗ</span> <b>Bäst att stanna</b>, men du får fortsätta.</li>
+      <li><span class="ar">ۚ</span> <b>Du får stanna eller fortsätta.</b></li>
+      <li><span class="ar">ۖ</span> <b>Bäst att fortsätta</b>, men du får stanna.</li>
+      <li><span class="ar">ۙ</span> <b>Stanna inte här.</b></li>
+      <li><span class="ar">ۛ ۛ</span> <b>Kommer i par:</b> stanna vid det ena, inte båda.</li>
+      <li><b>Slutet av en ayah</b> är alltid ett bra ställe att andas.</li>
+      <li>Om du måste andas mitt i en fras: andas, gå tillbaka några ord och läs om därifrån.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>Tips för bättre recitation</summary>
+    <ul>
+      <li><b>Lyssna först.</b> Lyssna på samma passage från en lärd recitatör som läser långsamt (till exempel Husary) och härma tempo och längder.</li>
+      <li><b>Läs långsamt.</b> Tydlighet först, fart kommer med tiden.</li>
+      <li><b>När du stannar på ett ord</b> läses sista vokalen inte. <i>raḥīmi</i> blir <i>raḥīm</i>, <i>hudan</i> blir <i>hudā</i>. Appen visar redan stoppformen i translitterationen.</li>
+      <li><b>Räkna takter i madd.</b> En takt är ungefär att böja ett finger i lugnt tempo. Håll samma längd varje gång.</li>
+      <li><b>Translitteration är ett stöd.</b> Ljud som ع ح ق ص ض ط ظ går inte att skriva helt rätt med latinska bokstäver. Lär dig dem från en lärare eller recitatör.</li>
+      <li><b>Lyssna på din video dagen efter</b> och välj ett enda fel att jobba med till nästa gång.</li>
+      <li><b>Låt en lärare lyssna ibland.</b> Appen visar reglerna men kan inte höra om du gör rätt.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="stage" hidden>
+  <canvas id="cv"></canvas>
+  <div id="bar">
+    <button id="prev">Bakåt</button>
+    <button id="rec">● Spela in</button>
+    <button id="next">Nästa</button>
+    <button id="close">Avsluta</button>
+  </div>
+</section>
+
+<section id="result" hidden>
+  <video id="out" controls playsinline></video>
+  <div class="row">
+    <a id="save" class="btn primary">Spara video</a>
+    <button id="share" hidden>Dela</button>
+  </div>
+  <div class="row"><button id="again">Spela in igen</button><button id="home">Byt sura</button></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = 'https://api.quran.com/api/v4/';
+const cv = $('cv'), ctx = cv.getContext('2d');
+const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true });
+let chapters = [], segs = [], idx = 0, stream = null, rec = null, chunks = [], running = false, wake = null;
+
+// ---------- Tajweed rules (colors tuned for the dark text panel) ----------
+const R = (c, n, tip) => ({ c, n, tip });
+const SILENT = R('#8d969e', 'Tyst', 'Grå bokstäver uttalas inte här.');
+const IDG = R('#6c9bff', 'Idgham', 'N- eller m-ljudet smälter ihop med nästa bokstav, med nasalt ljud.');
+const RULES = {
+  ham_wasl: SILENT, slnt: SILENT, laam_shamsiyah: SILENT,
+  madda_normal: R('#e3b341', 'Madd 2', 'Dra ut vokalen 2 takter.'),
+  madda_permissible: R('#ff9f43', 'Madd 2/4/6', 'Dra ut 2, 4 eller 6 takter. Välj en längd och håll den.'),
+  madda_obligatory_mottasel: R('#ff5c5c', 'Madd 4–5', 'Dra ut 4–5 takter.'),
+  madda_obligatory_monfasel: R('#ff5c5c', 'Madd 4–5', 'Dra ut 4–5 takter.'),
+  madda_necessary: R('#ff2e7e', 'Madd 6', 'Dra ut hela 6 takter.'),
+  ghunnah: R('#3ddc84', 'Ghunnah', 'Nasalt ljud genom näsan i 2 takter (nn eller mm med shadda).'),
+  ikhafa: R('#2ec4b6', 'Ikhfa', 'Dölj n-ljudet: halvvägs, nasalt, i 2 takter.'),
+  ikhafa_shafawi: R('#2ec4b6', 'Ikhfa', 'Dölj m-ljudet före b: läpparna nuddar lätt, nasalt.'),
+  idgham_ghunnah: IDG, idgham_shafawi: IDG,
+  idgham_mutajanisayn: R('#6c9bff', 'Idgham', 'Två närliggande ljud smälter ihop till ett.'),
+  idgham_mutaqaribayn: R('#6c9bff', 'Idgham', 'Två närliggande ljud smälter ihop till ett.'),
+  idgham_wo_ghunnah: R('#9db4e0', 'Idgham utan ghunnah', 'N smälter helt in i l eller r, utan nasalt ljud.'),
+  iqlab: R('#c084fc', 'Iqlab', 'N-ljudet blir ett m, med nasalt ljud.'),
+  qalaqah: R('#5ab0ff', 'Qalqalah', 'Ge bokstaven en lätt studs (ق ط ب ج د).'),
+};
+// which rule colors a whole transliterated word (most important first; silent ones never)
+const PRIORITY = ['madda_necessary', 'madda_obligatory_mottasel', 'madda_obligatory_monfasel', 'ghunnah', 'iqlab', 'ikhafa', 'ikhafa_shafawi', 'idgham_ghunnah', 'idgham_shafawi', 'idgham_mutajanisayn', 'idgham_mutaqaribayn', 'idgham_wo_ghunnah', 'qalaqah', 'madda_permissible', 'madda_normal'];
+
+{ // legend
+  const seen = new Set();
+  for (const r of Object.values(RULES)) {
+    if (seen.has(r.n)) continue; seen.add(r.n);
+    const li = document.createElement('li'), dot = document.createElement('span'), b = document.createElement('b');
+    dot.className = 'dot'; dot.style.background = r.c; b.textContent = r.n + ': ';
+    li.append(dot, b, r.tip); $('legend').append(li);
+  }
+}
+
+// ---------- Waqf (pause) marks ----------
+const WAQF = {
+  'ۘ': 'Stanna här',
+  'ۗ': 'Bäst att stanna och andas',
+  'ۚ': 'Du får stanna och andas',
+  'ۖ': 'Bäst att fortsätta, men du får andas',
+  'ۛ': 'Stanna vid ett av de två ۛ-märkena',
+};
+const MARKS = /[ً-ٰٟۖ-ۭ]/g;
+const ZWJ = '‍';
+const arNum = n => n.toLocaleString('ar-EG');
+
+// word ending in a stop: drop the final short vowel / tanween, as recited
+const stopForm = t => t.replace(/at(un|in|an)$/, 'ah').replace(/an$/, 'ā').replace(/(un|in)$/, '').replace(/[aiu]$/, '');
+
+// tajweed html -> colored runs that still join correctly when drawn separately
+function toRuns(html) {
+  const root = new DOMParser().parseFromString('<div>' + html + '</div>', 'text/html').body.firstChild;
+  const out = [];
+  (function walk(n, cls) {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { if (c.data) out.push({ t: c.data, c: cls }); }
+      else if (c.nodeType === 1 && !(c.className === 'end')) walk(c, cls || (RULES[c.className] ? c.className : null));
+    }
+  })(root, null);
+  for (let i = 1; i < out.length; i++) { // a leading mark belongs to the previous letter
+    const m = out[i].t.match(/^[ً-ٰٟۖ-ۭ]+/);
+    if (m) { out[i - 1].t += m[0]; out[i].t = out[i].t.slice(m[0].length); }
+  }
+  const runs = out.filter(r => r.t);
+  let pos = 0;
+  for (const r of runs) { r.s = pos; pos += r.t.length; r.e = pos; } // char range inside the whole word
+  return runs;
+}
+
+function makeWord(html, tr) {
+  const runs = toRuns(html);
+  const cls = new Set(runs.map(r => r.c).filter(Boolean));
+  if (tr && cls.has('laam_shamsiyah')) tr = tr.replace(/^(a?)l-(th|dh|sh|[tdrzsṣḍṭẓln])/, '$1$2-$2'); // sun letter: al-raḥmān → ar-raḥmān
+  return { runs, text: runs.map(r => r.t).join(''), tr: tr || '', trc: PRIORITY.find(p => cls.has(p)) || null, cls, letters: runs.map(r => r.t).join('').replace(MARKS, '').length };
+}
+
+const BISMILLAH = [
+  ['بِسۡمِ', 'bis\'mi'],
+  ['<rule class=ham_wasl>ٱ</rule>للَّهِ', 'l-lahi'],
+  ['<rule class=ham_wasl>ٱ</rule><rule class=laam_shamsiyah>ل</rule>رَّحۡمَ<rule class=madda_normal>ـٰ</rule>نِ', 'l-raḥmāni'],
+  ['<rule class=ham_wasl>ٱ</rule><rule class=laam_shamsiyah>ل</rule>رَّح<rule class=madda_permissible>ِي</rule>مِ', 'l-raḥīmi'],
+];
+
+function makeSeg(words, hint, stop) {
+  if (stop && words.length) {
+    const lastReal = [...words].reverse().find(w => !w.end);
+    if (lastReal) lastReal.tr = stopForm(lastReal.tr);
+  }
+  const cls = new Set(words.flatMap(w => [...(w.cls || [])]));
+  const tips = PRIORITY.filter(p => cls.has(p)).map(p => RULES[p]).filter((r, i, a) => a.findIndex(x => x.n === r.n) === i).slice(0, 3);
+  const letters = words.reduce((a, w) => a + (w.letters || 0), 0);
+  return { words, hint, tips, minVoice: Math.max(600, letters * 45) };
+}
+
+// ---------- Data ----------
+fetch(API + 'chapters?language=en').then(r => r.json()).then(j => {
+  chapters = j.chapters;
+  for (const c of chapters) $('surah').add(new Option(`${c.id}. ${c.name_simple} – ${c.name_arabic}`, c.id));
+  $('surah').onchange = () => { const n = chapters[$('surah').value - 1].verses_count; $('from').max = $('to').max = n; $('from').value = 1; $('to').value = n; };
+  $('surah').onchange();
+}).catch(() => $('msg').textContent = 'Kunde inte hämta suralistan. Kontrollera internetanslutningen.');
+
+async function loadSegments() {
+  const s = +$('surah').value, ch = chapters[s - 1];
+  const from = Math.max(1, +$('from').value), to = Math.min(ch.verses_count, Math.max(from, +$('to').value));
+  const verses = [];
+  for (let p = Math.floor((from - 1) / 50) + 1; p <= Math.ceil(to / 50); p++) {
+    const j = await (await fetch(`${API}verses/by_chapter/${s}?words=true&word_fields=text_uthmani,text_uthmani_tajweed&per_page=50&page=${p}`)).json();
+    verses.push(...j.verses);
+  }
+  const byPhrase = $('split').value === 'phrase';
+  segs = [];
+  if (from === 1 && ch.bismillah_pre) segs.push(makeSeg(BISMILLAH.map(([a, t]) => makeWord(a, t)), 'Andas här', true));
+  for (const v of verses.filter(v => v.verse_number >= from && v.verse_number <= to)) {
+    let cur = [], pairSeen = false;
+    for (const w of v.words) {
+      if (w.char_type_name === 'end') {
+        cur.push({ runs: [], text: '۝' + arNum(v.verse_number), tr: `(${v.verse_number})`, end: true });
+        segs.push(makeSeg(cur, 'Slut på ayah – andas här', true)); cur = [];
+        continue;
+      }
+      if (w.char_type_name !== 'word') continue;
+      cur.push(makeWord(w.text_uthmani_tajweed, w.transliteration && w.transliteration.text));
+      const mark = Object.keys(WAQF).find(m => w.text_uthmani.includes(m));
+      if (byPhrase && mark && !(mark === 'ۛ' && pairSeen)) {
+        if (mark === 'ۛ') pairSeen = true;
+        segs.push(makeSeg(cur, WAQF[mark], mark !== 'ۖ')); cur = [];
+      }
+    }
+    if (cur.length) segs.push(makeSeg(cur, 'Slut på ayah – andas här', true));
+  }
+}
+
+// ---------- Drawing ----------
+const AR = px => `${px}px "Amiri Quran", serif`;
+const LAT = (px, w = 400) => `${w} ${px}px Inter, system-ui, sans-serif`;
+let cache = new Map();
+
+function wrap(items, maxW, gap) {
+  const lines = []; let line = [], w = 0;
+  for (const it of items) {
+    if (line.length && w + gap + it.w > maxW) { lines.push({ items: line, w }); line = []; w = 0; }
+    w += (line.length ? gap : 0) + it.w; line.push(it);
+  }
+  if (line.length) lines.push({ items: line, w });
+  return lines;
+}
+
+function layout(i) {
+  if (cache.has(i)) return cache.get(i);
+  const W = cv.width, maxW = W * 0.86, base = W * +$('size').value / 100;
+  const show = $('show').value, seg = segs[i];
+  const L = { seg, ar: [], tr: [], arFs: base, trFs: show === 'tr' ? base * 0.62 : base * 0.42 };
+  if (!seg) { cache.set(i, L); return L; }
+  if (show !== 'tr') {
+    for (;;) {
+      ctx.font = AR(L.arFs);
+      // colored runs are painted by clipping the whole (correctly joined) word; find each run's x-range
+      const m = s => ctx.measureText(s + ZWJ).width;
+      const items = seg.words.map(w => {
+        const tw = ctx.measureText(w.text).width;
+        const spans = w.runs.filter(r => r.c).map(r => ({ c: RULES[r.c].c, x0: r.s ? m(w.text.slice(0, r.s)) : 0, x1: r.e >= w.text.length ? tw : m(w.text.slice(0, r.e)) }));
+        return { w: tw, word: w, spans };
+      });
+      L.ar = wrap(items, maxW, ctx.measureText(' ').width);
+      if (L.ar.length <= 2 || L.arFs < base * 0.6) break;
+      L.arFs *= 0.85;
+    }
+  }
+  if (show !== 'ar') {
+    for (;;) {
+      ctx.font = LAT(L.trFs);
+      const items = seg.words.filter(w => w.tr).map(w => ({ w: ctx.measureText(w.tr).width, word: w }));
+      L.tr = wrap(items, maxW, ctx.measureText(' ').width);
+      if (L.tr.length <= 2 || L.trFs < base * 0.3) break;
+      L.trFs *= 0.88;
+    }
+  }
+  cache.set(i, L);
+  return L;
+}
+
+function drawPanel(L, alpha) {
+  const W = cv.width, base = W * +$('size').value / 100, pad = base * 0.4, tipFs = base * 0.27;
+  const showTips = $('tips').checked && L.seg;
+  const arLH = L.arFs * 1.75, trLH = L.trFs * 1.45;
+  const h = L.seg ? L.ar.length * arLH + L.tr.length * trLH + (showTips ? tipFs * 2 : 0) + pad * 2 : base * 1.6;
+  const top = cv.height * 0.03, gap = tipFs * 0.9;
+  ctx.font = LAT(tipFs, 600);
+  const parts = showTips ? L.seg.tips.map(r => ({ t: '● ' + r.n, c: r.c })).concat({ t: (L.seg.tips.length ? '·  ' : '') + L.seg.hint, c: '#c3cbc6' }) : [];
+  const tipsW = parts.reduce((a, p) => a + ctx.measureText(p.t).width, 0) + gap * (parts.length - 1);
+  const pw = Math.min(W * 0.96, Math.max(...L.ar.map(l => l.w), ...L.tr.map(l => l.w), tipsW, W * 0.5) + pad * 2);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(8,12,10,0.62)';
+  ctx.beginPath(); ctx.roundRect((W - pw) / 2, top, pw, h, base * 0.4); ctx.fill();
+  ctx.textBaseline = 'middle';
+  let y = top + pad;
+
+  if (!L.seg) {
+    ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.font = LAT(base * 0.5, 600); ctx.fillStyle = '#c9a54a';
+    ctx.fillText('✓ Klart – tryck Stoppa', W / 2, top + h / 2);
+    ctx.globalAlpha = 1; return;
+  }
+  // Arabic, right to left, colored run by run
+  ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.font = AR(L.arFs);
+  const sp = ctx.measureText(' ').width;
+  for (const line of L.ar) {
+    let x = W / 2 + line.w / 2; y += arLH / 2;
+    for (const it of line.items) {
+      ctx.fillStyle = it.word.end ? '#c9a54a' : '#ffffff'; ctx.fillText(it.word.text, x, y);
+      for (const s of it.spans) {
+        ctx.save(); ctx.beginPath(); ctx.rect(x - s.x1, y - arLH, s.x1 - s.x0, arLH * 2); ctx.clip();
+        ctx.fillStyle = s.c; ctx.fillText(it.word.text, x, y); ctx.restore();
+      }
+      x -= it.w + sp;
+    }
+    y += arLH / 2;
+  }
+  // transliteration, left to right, colored per word
+  ctx.direction = 'ltr'; ctx.textAlign = 'left'; ctx.font = LAT(L.trFs);
+  const tsp = ctx.measureText(' ').width;
+  for (const line of L.tr) {
+    let x = W / 2 - line.w / 2; y += trLH / 2;
+    for (const it of line.items) {
+      ctx.fillStyle = it.word.end ? '#c9a54a' : it.word.trc ? RULES[it.word.trc].c : '#e9ece9';
+      ctx.fillText(it.word.tr, x, y); x += it.w + tsp;
+    }
+    y += trLH / 2;
+  }
+  // tips row: rule chips + where to breathe
+  if (showTips) {
+    y += tipFs;
+    ctx.font = LAT(tipFs, 600);
+    let x = W / 2 - tipsW / 2;
+    for (const p of parts) { ctx.fillStyle = p.c; ctx.fillText(p.t, x, y); x += ctx.measureText(p.t).width + gap; }
+  }
+  ctx.globalAlpha = 1;
+  return top + h;
+}
+
+// ---------- Voice pause detection (local, nothing leaves the phone) ----------
+let ac = null, an = null, buf = null, floor = 0.01, peak = 0, voiced = 0, silent = 0, lastT = 0, level = 0;
+function listen(now) {
+  const dt = Math.min(100, now - (lastT || now)); lastT = now;
+  if (!an) return;
+  an.getFloatTimeDomainData(buf);
+  let s = 0; for (const v of buf) s += v * v;
+  level = Math.sqrt(s / buf.length);
+  floor = Math.min(level, floor * Math.pow(1.2, dt / 1000) + 1e-6); // noise floor: follows quiet moments, rises slowly
+  peak = Math.max(level, peak * Math.pow(0.5, dt / 5000));          // recent voice level, half-life 5 s
+  // ponytail: energy threshold; a very noisy room may need a sensitivity knob
+  const speaking = level > Math.max(0.004, floor * 3, peak * 0.25);
+  if (speaking) { voiced += dt; silent = 0; } else silent += dt;
+  const seg = segs[idx];
+  if ($('advance').value === 'auto' && seg && voiced >= seg.minVoice && silent >= +$('pause').value * 1000) go(1);
+}
+
+let shownAt = 0, prevIdx = -1;
+function go(d) {
+  const n = Math.max(0, Math.min(segs.length, idx + d));
+  if (n === idx) return;
+  prevIdx = idx; idx = n; shownAt = performance.now(); voiced = 0; silent = 0;
+}
+
+function draw(now) {
+  if (!running) return;
+  listen(now);
+  const W = cv.width, H = cv.height;
+  ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, W, H); ctx.restore(); // selfie mirror
+
+  const t = now - shownAt, OUT = 220, IN = 260;
+  let bottom;
+  if (prevIdx >= 0 && t < OUT) drawPanel(layout(prevIdx), 1 - t / OUT);
+  else bottom = drawPanel(layout(idx), Math.min(1, (t - (prevIdx >= 0 ? OUT : 0)) / IN));
+
+  // progress + voice meter, small, under the panel
+  const base = W * +$('size').value / 100, y = (bottom || H * 0.2) + base * 0.45;
+  ctx.direction = 'ltr'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = LAT(base * 0.26, 600);
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(`${Math.min(idx + 1, segs.length)}/${segs.length}`, W * 0.04, y);
+  if ($('advance').value === 'auto') {
+    ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(W * 0.04, y + base * 0.25, W * 0.12, base * 0.06);
+    ctx.fillStyle = silent === 0 ? '#3ddc84' : 'rgba(255,255,255,0.5)';
+    ctx.fillRect(W * 0.04, y + base * 0.25, W * 0.12 * Math.min(1, level * 12), base * 0.06);
+  }
+  if (rec && rec.state === 'recording' && Date.now() % 1000 < 600) {
+    ctx.fillStyle = '#e74c3c'; ctx.beginPath(); ctx.arc(W * 0.95, y, base * 0.12, 0, 7); ctx.fill();
+  }
+  requestAnimationFrame(draw);
+}
+
+// ---------- Camera / recording ----------
+async function start() {
+  $('msg').textContent = 'Laddar…';
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); // must happen inside the tap on iPhone
+  try {
+    await Promise.all([loadSegments(), document.fonts.load('40px "Amiri Quran"', 'بسم'), document.fonts.load('20px Inter')]);
+    if (!stream) stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } // natural voice
+    });
+  } catch (e) {
+    $('msg').textContent = e.name === 'NotAllowedError' ? 'Du behöver tillåta kamera och mikrofon.' : 'Något gick fel: ' + e.message;
+    return;
+  }
+  $('msg').textContent = '';
+  if (stream.getAudioTracks().length) {
+    an = ac.createAnalyser(); an.fftSize = 1024; buf = new Float32Array(an.fftSize);
+    const mute = ac.createGain(); mute.gain.value = 0;
+    ac.createMediaStreamSource(stream).connect(an); an.connect(mute); mute.connect(ac.destination); // Safari needs a path to the output
+  }
+  video.srcObject = stream; await video.play();
+  cv.width = video.videoWidth; cv.height = video.videoHeight;
+  cache = new Map(); reset(); showView('stage'); running = true; requestAnimationFrame(draw);
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function reset() { idx = 0; prevIdx = -1; shownAt = performance.now(); voiced = 0; silent = 0; }
+
+cv.onclick = () => go(1);
+$('next').onclick = () => go(1);
+$('prev').onclick = () => go(-1);
+document.onkeydown = e => {
+  if ($('stage').hidden) return;
+  if (e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); go(1); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); go(-1); }
+};
+$('pause').oninput = () => $('pauseVal').textContent = (+$('pause').value).toFixed(1) + ' s';
+
+const pickType = () => ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+
+$('rec').onclick = () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  const out = cv.captureStream(30);
+  stream.getAudioTracks().forEach(t => out.addTrack(t));
+  const type = pickType();
+  rec = new MediaRecorder(out, type ? { mimeType: type } : {});
+  chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => showResult(new Blob(chunks, { type: rec.mimeType || type || 'video/webm' }));
+  reset(); rec.start(1000);
+  $('rec').classList.add('on'); $('rec').textContent = '■ Stoppa';
+};
+
+let lastUrl = null;
+function showResult(blob) {
+  $('rec').classList.remove('on'); $('rec').textContent = '● Spela in';
+  if (lastUrl) URL.revokeObjectURL(lastUrl);
+  lastUrl = URL.createObjectURL(blob);
+  const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+  const name = `tilawa-sura${$('surah').value}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`;
+  $('out').src = lastUrl; $('save').href = lastUrl; $('save').download = name;
+  const file = new File([blob], name, { type: blob.type });
+  $('share').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  $('share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
+  running = false; showView('result');
+}
+
+function stopCamera() {
+  running = false;
+  if (rec && rec.state === 'recording') { rec.onstop = null; rec.stop(); }
+  stream?.getTracks().forEach(t => t.stop()); stream = null; an = null;
+  wake?.release().catch(() => {}); wake = null;
+}
+
+function showView(v) { for (const id of ['setup', 'stage', 'result']) $(id).hidden = id !== v; }
+$('go').onclick = start;
+$('again').onclick = () => { $('out').pause(); reset(); showView('stage'); running = true; requestAnimationFrame(draw); };
+$('home').onclick = () => { $('out').pause(); stopCamera(); showView('setup'); };
+$('close').onclick = () => { stopCamera(); showView('setup'); };
+</script>
+</body>
+</html>
