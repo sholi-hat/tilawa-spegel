@@ -93,7 +93,27 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-r
       <option value="tap">När jag trycker ▶</option>
     </select></label>
   </div>
+  <div class="row">
+    <label>Recitatörens tempo<select id="speed">
+      <option value="0.6">Långsamt (0,6×)</option>
+      <option value="0.8">Lite långsammare (0,8×)</option>
+      <option value="1" selected>Normalt</option>
+      <option value="1.25">Snabbare (1,25×)</option>
+    </select></label>
+    <label>Upprepa varje ayah<select id="repeat">
+      <option value="1" selected>1 gång</option>
+      <option value="2">2 gånger</option>
+      <option value="3">3 gånger</option>
+      <option value="5">5 gånger</option>
+      <option value="7">7 gånger</option>
+    </select></label>
+  </div>
   <p>Inspelningen pausas medan recitatören spelar, så att videon bara innehåller dig. Använd hörlurar om ljudet blir svagt.</p>
+  <label>Eko på din röst i videon<select id="echo">
+    <option value="off" selected>Av</option>
+    <option value="room">Lätt rumsklang</option>
+    <option value="mosque">Moské</option>
+  </select></label>
   <button id="go" class="primary">Starta kameran</button>
   <div id="msg"></div>
 
@@ -113,6 +133,16 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-r
       <li><span class="ar">ۛ ۛ</span> <b>Kommer i par:</b> stanna vid det ena, inte båda.</li>
       <li><b>Slutet av en ayah</b> är alltid ett bra ställe att andas.</li>
       <li>Om du måste andas mitt i en fras: andas, gå tillbaka några ord och läs om därifrån.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>Källor</summary>
+    <ul>
+      <li><b>Koranens text</b> hämtas direkt från Quran.com (Quran Foundation): Uthmani-skrift enligt Hafs ʿan ʿĀṣim. Appen ändrar inte texten.</li>
+      <li><b>Tajwid-färger och translitteration</b> kommer också från Quran.com. Translitterationen justeras bara på två sätt så att den kan läsas rakt av: solbokstäver skrivs som de uttalas (<i>ar-raḥmān</i>), och sista ordet visas i stoppform när du stannar (<i>raḥīm</i>).</li>
+      <li><b>Recitationerna</b> kommer från EveryAyah.com, en vers i taget, inspelade av respektive recitatör.</li>
+      <li>Pausmärken, ayah-nummer och tips är förklaringar i appen och inte en del av texten.</li>
     </ul>
   </details>
 
@@ -234,12 +264,6 @@ function makeWord(html, tr) {
   return { runs, text: runs.map(r => r.t).join(''), tr: tr || '', trc: PRIORITY.find(p => cls.has(p)) || null, cls, letters: runs.map(r => r.t).join('').replace(MARKS, '').length };
 }
 
-const BISMILLAH = [
-  ['بِسۡمِ', 'bis\'mi'],
-  ['<rule class=ham_wasl>ٱ</rule>للَّهِ', 'l-lahi'],
-  ['<rule class=ham_wasl>ٱ</rule><rule class=laam_shamsiyah>ل</rule>رَّحۡمَ<rule class=madda_normal>ـٰ</rule>نِ', 'l-raḥmāni'],
-  ['<rule class=ham_wasl>ٱ</rule><rule class=laam_shamsiyah>ل</rule>رَّح<rule class=madda_permissible>ِي</rule>مِ', 'l-raḥīmi'],
-];
 
 function makeSeg(words, hint, stop) {
   if (stop && words.length) {
@@ -271,7 +295,11 @@ async function loadSegments() {
   }
   const byPhrase = $('split').value === 'phrase';
   segs = [];
-  if (from === 1 && ch.bismillah_pre) segs.push(Object.assign(makeSeg(BISMILLAH.map(([a, t]) => makeWord(a, t)), 'Andas här', true), { audio: '001001', first: true }));
+  if (from === 1 && ch.bismillah_pre) { // bismillah exactly as in 1:1
+    const b = (await (await fetch(`${API}verses/by_key/1:1?words=true&word_fields=text_uthmani,text_uthmani_tajweed`)).json()).verse;
+    const words = b.words.filter(w => w.char_type_name === 'word').map(w => makeWord(w.text_uthmani_tajweed, w.transliteration && w.transliteration.text));
+    segs.push(Object.assign(makeSeg(words, 'Andas här', true), { audio: '001001', first: true }));
+  }
   for (const v of verses.filter(v => v.verse_number >= from && v.verse_number <= to)) {
     const start = segs.length;
     let cur = [], pairSeen = false;
@@ -331,7 +359,8 @@ function layout(i) {
       L.arFs *= 0.85;
     }
     // real ink height of each line (Safari places "middle" differently for tall Arabic fonts)
-    for (const l of L.ar) { const m = ctx.measureText(l.items.map(it => it.word.text).join(' ')); l.asc = m.actualBoundingBoxAscent; l.desc = m.actualBoundingBoxDescent; }
+    // Safari leaves the marks (harakat, waqf signs) out of the ascent, so keep a floor that fits them
+    for (const l of L.ar) { const m = ctx.measureText(l.items.map(it => it.word.text).join(' ')); l.asc = Math.max(m.actualBoundingBoxAscent, L.arFs * 0.95); l.desc = Math.max(m.actualBoundingBoxDescent, L.arFs * 0.45); }
   }
   if (show !== 'ar') {
     for (;;) {
@@ -438,47 +467,50 @@ function listen(now) {
   if ($('advance').value === 'auto' && seg && voiced >= seg.minVoice && silent >= +$('pause').value * 1000) go(1);
 }
 
-let shownAt = 0, prevIdx = -1;
+let shownAt = 0, prevIdx = -1, round = 1;
 function go(d) {
-  const n = Math.max(0, Math.min(segs.length, idx + d));
-  if (n === idx) return;
+  let n = Math.max(0, Math.min(segs.length, idx + d));
+  const endOfAyah = d > 0 && segs[idx] && (!segs[idx + 1] || segs[idx + 1].first);
+  if (endOfAyah && round < +$('repeat').value) { // repeat mode: back to the start of this ayah
+    round++;
+    n = idx; while (n > 0 && !segs[n].first) n--;
+  } else if (endOfAyah || d < 0) round = 1;
+  if (n === idx && !endOfAyah) return;
   prevIdx = idx; idx = n; shownAt = performance.now(); voiced = 0; silent = 0;
   stopPlay();
   if ($('listenMode').value === 'each' && segs[idx]?.first) playAyah(segs[idx]);
 }
 
 // ---------- Reciter (everyayah.com, one mp3 per ayah) ----------
-let playing = null, playId = 0, autoPaused = false, manualPaused = false;
-const audioCache = new Map();
-function getAudio(file) {
-  const url = `https://everyayah.com/data/${$('reciter').value}/${file}.mp3`;
-  if (!audioCache.has(url)) audioCache.set(url, fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-    .then(a => ac.decodeAudioData(a)).catch(e => { audioCache.delete(url); throw e; }));
-  return audioCache.get(url);
-}
+// an <audio> element keeps the pitch when slowed down; it is unlocked once by a tap (iPhone rule)
+const player = new Audio();
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function unlockPlayer() { player.src = SILENT_WAV; player.play().then(() => { if (player.src === SILENT_WAV) player.pause(); }).catch(() => {}); }
+let playing = false, playId = 0, autoPaused = false, manualPaused = false;
+const audioUrl = file => `https://everyayah.com/data/${$('reciter').value}/${file}.mp3`;
 async function playAyah(seg) {
-  if (!$('reciter').value || !seg || !ac) return;
+  if (!$('reciter').value || !seg) return;
   stopPlay();
   const id = ++playId;
   if (rec && rec.state === 'recording') { rec.pause(); autoPaused = true; } // the video keeps only your voice
   playing = true; updateButtons();
-  let b;
-  try { b = await getAudio(seg.audio); } catch { if (id === playId) endPlay(); return; }
-  if (id !== playId) return;
-  const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination);
-  src.onended = () => { if (id === playId) endPlay(); };
-  playing = src; src.start();
-  const nx = segs.slice(idx + 1).find(g => g.first); if (nx) getAudio(nx.audio).catch(() => {}); // preload next ayah
+  const rate = +$('speed').value;
+  player.src = audioUrl(seg.audio);
+  player.defaultPlaybackRate = player.playbackRate = rate;
+  player.preservesPitch = player.webkitPreservesPitch = true;
+  player.onended = player.onerror = () => { if (id === playId) endPlay(); };
+  try { await player.play(); } catch { if (id === playId) endPlay(); return; }
+  const nx = segs.slice(idx + 1).find(g => g.first); if (nx) fetch(audioUrl(nx.audio)).catch(() => {}); // warm the cache
 }
 function endPlay() {
-  playing = null; voiced = 0; silent = 0;
+  playing = false; voiced = 0; silent = 0;
   if (autoPaused && rec && rec.state === 'paused') rec.resume();
   autoPaused = false; updateButtons();
 }
 function stopPlay() {
   playId++;
   if (!playing) return;
-  try { playing.stop?.(); } catch {}
+  player.pause();
   endPlay();
 }
 function updateButtons() {
@@ -503,7 +535,8 @@ function draw(now) {
   const base = W * +$('size').value / 100, y = bottom + base * 0.45;
   ctx.direction = 'ltr'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = LAT(base * 0.26, 600);
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillText(`${Math.min(idx + 1, segs.length)}/${segs.length}`, W * 0.04, y);
+  const reps = +$('repeat').value;
+  ctx.fillText(`${Math.min(idx + 1, segs.length)}/${segs.length}` + (reps > 1 && segs[idx] ? `   ↻ ${round}/${reps}` : ''), W * 0.04, y);
   if ($('advance').value === 'auto') {
     ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(W * 0.04, y + base * 0.25, W * 0.12, base * 0.06);
     ctx.fillStyle = silent === 0 ? '#3ddc84' : 'rgba(255,255,255,0.5)';
@@ -522,6 +555,7 @@ function draw(now) {
 async function start() {
   $('msg').textContent = 'Laddar…';
   ac = ac || new (window.AudioContext || window.webkitAudioContext)(); ac.resume(); // must happen inside the tap on iPhone
+  unlockPlayer();
   try {
     await Promise.all([loadSegments(), document.fonts.load('40px "Amiri Quran"', 'بسم'), document.fonts.load('20px Inter')]);
     if (!stream) stream = await navigator.mediaDevices.getUserMedia({
@@ -544,7 +578,7 @@ async function start() {
   saveSettings(); updateButtons(); autoListen();
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
 }
-function reset() { stopPlay(); manualPaused = false; idx = 0; prevIdx = -1; shownAt = performance.now(); voiced = 0; silent = 0; }
+function reset() { stopPlay(); manualPaused = false; round = 1; idx = 0; prevIdx = -1; shownAt = performance.now(); voiced = 0; silent = 0; }
 const autoListen = () => { if ($('listenMode').value === 'each') playAyah(segs[idx]); };
 
 $('play').onclick = () => playing ? stopPlay() : playAyah(segs[Math.min(idx, segs.length - 1)]);
@@ -556,7 +590,7 @@ $('pauseRec').onclick = () => {
 };
 
 // remember the settings between visits (this phone only)
-const KEEP = ['from', 'to', 'show', 'split', 'advance', 'pause', 'size', 'tips', 'reciter', 'listenMode'];
+const KEEP = ['from', 'to', 'show', 'split', 'advance', 'pause', 'size', 'tips', 'reciter', 'listenMode', 'speed', 'repeat', 'echo'];
 function saveSettings() {
   try { localStorage.setItem('tilawa', JSON.stringify({ surah: $('surah').value, ...Object.fromEntries(KEEP.map(k => [k, $(k).type === 'checkbox' ? $(k).checked : $(k).value])) })); } catch {}
 }
@@ -578,12 +612,41 @@ document.onkeydown = e => {
 };
 $('pause').oninput = () => $('pauseVal').textContent = (+$('pause').value).toFixed(1) + ' s';
 
+// ---------- Echo: your voice + reverb (+ a short slap echo for "mosque"), only in the saved video ----------
+let echoNodes = [];
+function impulse(sec, decay) { // decaying noise = a simple hall
+  const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay); }
+  return b;
+}
+function echoTrack(kind) {
+  echoNodes.forEach(n => n.disconnect()); // drop the previous recording's graph
+  const mosque = kind === 'mosque';
+  const src = ac.createMediaStreamSource(stream), dest = ac.createMediaStreamDestination();
+  const dry = ac.createGain(), hp = ac.createBiquadFilter(), conv = ac.createConvolver(), wet = ac.createGain();
+  dry.gain.value = mosque ? 0.85 : 0.95;
+  hp.type = 'highpass'; hp.frequency.value = 200;            // the hall rings in the voice range, not the rumble
+  conv.buffer = impulse(mosque ? 3.5 : 1.2, mosque ? 2.5 : 3.5);
+  wet.gain.value = mosque ? 0.6 : 0.3;
+  src.connect(dry).connect(dest);
+  src.connect(hp).connect(conv).connect(wet).connect(dest);
+  echoNodes = [src, dry, hp, conv, wet];
+  if (mosque) { // loudspeaker slap-back
+    const delay = ac.createDelay(1), fb = ac.createGain(), out = ac.createGain();
+    delay.delayTime.value = 0.22; fb.gain.value = 0.3; out.gain.value = 0.35;
+    hp.connect(delay); delay.connect(fb).connect(delay); delay.connect(out).connect(dest);
+    echoNodes.push(delay, fb, out);
+  }
+  return dest.stream.getAudioTracks()[0];
+}
+
 const pickType = () => ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
 
 $('rec').onclick = () => {
   if (rec && rec.state !== 'inactive') { stopPlay(); rec.stop(); return; }
   const out = cv.captureStream(30);
-  stream.getAudioTracks().forEach(t => out.addTrack(t));
+  const voice = $('echo').value === 'off' ? stream.getAudioTracks()[0] : echoTrack($('echo').value);
+  if (voice) out.addTrack(voice);
   const type = pickType();
   rec = new MediaRecorder(out, type ? { mimeType: type } : {});
   chunks = [];
