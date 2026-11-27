@@ -109,11 +109,18 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-r
     </select></label>
   </div>
   <p>Inspelningen pausas medan recitatören spelar, så att videon bara innehåller dig. Använd hörlurar om ljudet blir svagt.</p>
-  <label>Eko på din röst i videon<select id="echo">
-    <option value="off" selected>Av</option>
-    <option value="room">Lätt rumsklang</option>
-    <option value="mosque">Moské</option>
-  </select></label>
+  <div class="row">
+    <label>Eko på rösten<select id="echo">
+      <option value="off" selected>Av</option>
+      <option value="room">Lätt rumsklang</option>
+      <option value="mosque">Moské</option>
+    </select></label>
+    <label>Röstvolym i videon<select id="boost">
+      <option value="1">Normal</option>
+      <option value="3" selected>Högre</option>
+      <option value="6">Mycket högre</option>
+    </select></label>
+  </div>
   <button id="go" class="primary">Starta kameran</button>
   <div id="msg"></div>
 
@@ -590,7 +597,7 @@ $('pauseRec').onclick = () => {
 };
 
 // remember the settings between visits (this phone only)
-const KEEP = ['from', 'to', 'show', 'split', 'advance', 'pause', 'size', 'tips', 'reciter', 'listenMode', 'speed', 'repeat', 'echo'];
+const KEEP = ['from', 'to', 'show', 'split', 'advance', 'pause', 'size', 'tips', 'reciter', 'listenMode', 'speed', 'repeat', 'echo', 'boost'];
 function saveSettings() {
   try { localStorage.setItem('tilawa', JSON.stringify({ surah: $('surah').value, ...Object.fromEntries(KEEP.map(k => [k, $(k).type === 'checkbox' ? $(k).checked : $(k).value])) })); } catch {}
 }
@@ -612,30 +619,37 @@ document.onkeydown = e => {
 };
 $('pause').oninput = () => $('pauseVal').textContent = (+$('pause').value).toFixed(1) + ' s';
 
-// ---------- Echo: your voice + reverb (+ a short slap echo for "mosque"), only in the saved video ----------
+// ---------- Voice for the video: boost + limiter, optional reverb (+ slap echo for "mosque") ----------
 let echoNodes = [];
 function impulse(sec, decay) { // decaying noise = a simple hall
   const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
   for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay); }
   return b;
 }
-function echoTrack(kind) {
+function voiceTrack(kind) {
   echoNodes.forEach(n => n.disconnect()); // drop the previous recording's graph
-  const mosque = kind === 'mosque';
   const src = ac.createMediaStreamSource(stream), dest = ac.createMediaStreamDestination();
-  const dry = ac.createGain(), hp = ac.createBiquadFilter(), conv = ac.createConvolver(), wet = ac.createGain();
-  dry.gain.value = mosque ? 0.85 : 0.95;
-  hp.type = 'highpass'; hp.frequency.value = 200;            // the hall rings in the voice range, not the rumble
-  conv.buffer = impulse(mosque ? 3.5 : 1.2, mosque ? 2.5 : 3.5);
-  wet.gain.value = mosque ? 0.6 : 0.3;
-  src.connect(dry).connect(dest);
-  src.connect(hp).connect(conv).connect(wet).connect(dest);
-  echoNodes = [src, dry, hp, conv, wet];
-  if (mosque) { // loudspeaker slap-back
-    const delay = ac.createDelay(1), fb = ac.createGain(), out = ac.createGain();
-    delay.delayTime.value = 0.22; fb.gain.value = 0.3; out.gain.value = 0.35;
-    hp.connect(delay); delay.connect(fb).connect(delay); delay.connect(out).connect(dest);
-    echoNodes.push(delay, fb, out);
+  // the mic runs without auto-gain (natural sound), so lift it here; the limiter stops loud notes from distorting
+  const bus = ac.createGain(), lim = ac.createDynamicsCompressor();
+  bus.gain.value = +$('boost').value;
+  lim.threshold.value = -12; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.25;
+  bus.connect(lim).connect(dest);
+  src.connect(bus);
+  echoNodes = [src, bus, lim];
+  if (kind !== 'off') {
+    const mosque = kind === 'mosque';
+    const hp = ac.createBiquadFilter(), conv = ac.createConvolver(), wet = ac.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 200;            // the hall rings in the voice range, not the rumble
+    conv.buffer = impulse(mosque ? 3.5 : 1.2, mosque ? 2.5 : 3.5);
+    wet.gain.value = mosque ? 0.6 : 0.3;
+    src.connect(hp).connect(conv).connect(wet).connect(bus);
+    echoNodes.push(hp, conv, wet);
+    if (mosque) { // loudspeaker slap-back
+      const delay = ac.createDelay(1), fb = ac.createGain(), out = ac.createGain();
+      delay.delayTime.value = 0.22; fb.gain.value = 0.3; out.gain.value = 0.35;
+      hp.connect(delay); delay.connect(fb).connect(delay); delay.connect(out).connect(bus);
+      echoNodes.push(delay, fb, out);
+    }
   }
   return dest.stream.getAudioTracks()[0];
 }
@@ -645,14 +659,13 @@ const pickType = () => ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;c
 $('rec').onclick = () => {
   if (rec && rec.state !== 'inactive') { stopPlay(); rec.stop(); return; }
   const out = cv.captureStream(30);
-  const voice = $('echo').value === 'off' ? stream.getAudioTracks()[0] : echoTrack($('echo').value);
-  if (voice) out.addTrack(voice);
+  if (stream.getAudioTracks().length) out.addTrack(voiceTrack($('echo').value));
   const type = pickType();
   rec = new MediaRecorder(out, type ? { mimeType: type } : {});
   chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec.onstop = () => showResult(new Blob(chunks, { type: rec.mimeType || type || 'video/webm' }));
-  reset(); rec.start(1000);
+  reset(); rec.start(); // one whole file: Safari can't preview a video saved in pieces
   $('rec').classList.add('on'); $('rec').textContent = '■ Stoppa';
   updateButtons(); autoListen();
 };
@@ -664,7 +677,9 @@ function showResult(blob) {
   lastUrl = URL.createObjectURL(blob);
   const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
   const name = `tilawa-sura${$('surah').value}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`;
-  $('out').src = lastUrl; $('save').href = lastUrl; $('save').download = name;
+  // release camera + mic first: while the mic is on, the iPhone plays sound quietly and may refuse to play
+  stopCamera();
+  $('out').src = lastUrl; $('out').load(); $('save').href = lastUrl; $('save').download = name;
   const file = new File([blob], name, { type: blob.type });
   $('share').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
   $('share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
@@ -676,13 +691,14 @@ function stopCamera() {
   running = false; stopPlay();
   if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); }
   stream?.getTracks().forEach(t => t.stop()); stream = null; an = null;
+  echoNodes.forEach(n => n.disconnect()); echoNodes = [];
   wake?.release().catch(() => {}); wake = null;
 }
 
 function showView(v) { for (const id of ['setup', 'stage', 'result']) $(id).hidden = id !== v; }
 $('go').onclick = start;
-$('again').onclick = () => { $('out').pause(); reset(); showView('stage'); running = true; requestAnimationFrame(draw); };
-$('home').onclick = () => { $('out').pause(); stopCamera(); showView('setup'); };
+$('again').onclick = () => { $('out').pause(); start(); };
+$('home').onclick = () => { $('out').pause(); showView('setup'); };
 $('close').onclick = () => { stopCamera(); showView('setup'); };
 </script>
 </body>
