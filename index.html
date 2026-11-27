@@ -34,8 +34,9 @@ details b{color:var(--fg);font-weight:600}
 .ar{font-family:"Amiri Quran",serif;font-size:20px;color:var(--fg)}
 #stage{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center}
 #cv{max-width:100%;max-height:100%;touch-action:manipulation}
-#bar{position:fixed;left:0;right:0;bottom:0;padding:12px max(16px,env(safe-area-inset-left)) calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 1.4fr 1fr 1fr;gap:8px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
-#bar button{padding:14px 8px;background:rgba(24,32,28,.85)}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:12px max(16px,env(safe-area-inset-left)) calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#bar button{padding:13px 6px;background:rgba(24,32,28,.85)}
+#bar button:disabled{opacity:.4}
 #rec{background:var(--rec)!important;color:#fff;border:0;font-weight:600}
 #rec.on{background:#fff!important;color:var(--rec)}
 #result{position:fixed;inset:0;background:var(--bg);display:grid;align-content:center;justify-items:center;gap:12px;padding:16px max(16px,env(safe-area-inset-left))}
@@ -74,6 +75,25 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-r
   </div>
   <label>Textstorlek<input id="size" type="range" min="5" max="11" value="7"></label>
   <label class="check"><input id="tips" type="checkbox" checked> Visa tajwid-tips under texten</label>
+  <div class="row">
+    <label>Recitatör<select id="reciter">
+      <option value="">Ingen</option>
+      <option value="Husary_Muallim_128kbps">Husary – undervisning (långsam)</option>
+      <option value="Husary_128kbps">Husary</option>
+      <option value="Minshawy_Murattal_128kbps">Minshawi</option>
+      <option value="Abdul_Basit_Murattal_192kbps">Abdul Basit</option>
+      <option value="Alafasy_128kbps">Mishary Alafasy</option>
+      <option value="Abdurrahmaan_As-Sudais_192kbps">Sudais</option>
+      <option value="Saood_ash-Shuraym_128kbps">Shuraym</option>
+      <option value="Maher_AlMuaiqly_64kbps">Maher Al-Muaiqly</option>
+      <option value="Yasser_Ad-Dussary_128kbps">Yasser Al-Dosari</option>
+    </select></label>
+    <label>Spela recitatören<select id="listenMode">
+      <option value="each" selected>Före varje ayah</option>
+      <option value="tap">När jag trycker ▶</option>
+    </select></label>
+  </div>
+  <p>Inspelningen pausas medan recitatören spelar, så att videon bara innehåller dig. Använd hörlurar om ljudet blir svagt.</p>
   <button id="go" class="primary">Starta kameran</button>
   <div id="msg"></div>
 
@@ -116,6 +136,8 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:12px;border-r
     <button id="prev">Bakåt</button>
     <button id="rec">● Spela in</button>
     <button id="next">Nästa</button>
+    <button id="play">▶ Lyssna</button>
+    <button id="pauseRec" disabled>❚❚ Paus</button>
     <button id="close">Avsluta</button>
   </div>
 </section>
@@ -236,6 +258,7 @@ fetch(API + 'chapters?language=en').then(r => r.json()).then(j => {
   for (const c of chapters) $('surah').add(new Option(`${c.id}. ${c.name_simple} – ${c.name_arabic}`, c.id));
   $('surah').onchange = () => { const n = chapters[$('surah').value - 1].verses_count; $('from').max = $('to').max = n; $('from').value = 1; $('to').value = n; };
   $('surah').onchange();
+  loadSettings();
 }).catch(() => $('msg').textContent = 'Kunde inte hämta suralistan. Kontrollera internetanslutningen.');
 
 async function loadSegments() {
@@ -248,8 +271,9 @@ async function loadSegments() {
   }
   const byPhrase = $('split').value === 'phrase';
   segs = [];
-  if (from === 1 && ch.bismillah_pre) segs.push(makeSeg(BISMILLAH.map(([a, t]) => makeWord(a, t)), 'Andas här', true));
+  if (from === 1 && ch.bismillah_pre) segs.push(Object.assign(makeSeg(BISMILLAH.map(([a, t]) => makeWord(a, t)), 'Andas här', true), { audio: '001001', first: true }));
   for (const v of verses.filter(v => v.verse_number >= from && v.verse_number <= to)) {
+    const start = segs.length;
     let cur = [], pairSeen = false;
     for (const w of v.words) {
       if (w.char_type_name === 'end') {
@@ -266,8 +290,10 @@ async function loadSegments() {
       }
     }
     if (cur.length) segs.push(makeSeg(cur, 'Slut på ayah – andas här', true));
+    segs.slice(start).forEach((g, k) => Object.assign(g, { audio: pad3(s) + pad3(v.verse_number), first: k === 0 })); // ayah's audio file
   }
 }
+const pad3 = n => String(n).padStart(3, '0');
 
 // ---------- Drawing ----------
 const AR = px => `${px}px "Amiri Quran", serif`;
@@ -304,6 +330,8 @@ function layout(i) {
       if (L.ar.length <= 2 || L.arFs < base * 0.6) break;
       L.arFs *= 0.85;
     }
+    // real ink height of each line (Safari places "middle" differently for tall Arabic fonts)
+    for (const l of L.ar) { const m = ctx.measureText(l.items.map(it => it.word.text).join(' ')); l.asc = m.actualBoundingBoxAscent; l.desc = m.actualBoundingBoxDescent; }
   }
   if (show !== 'ar') {
     for (;;) {
@@ -313,62 +341,78 @@ function layout(i) {
       if (L.tr.length <= 2 || L.trFs < base * 0.3) break;
       L.trFs *= 0.88;
     }
+    const m = ctx.measureText('ḤĀdlgjy(');
+    for (const l of L.tr) { l.asc = m.actualBoundingBoxAscent; l.desc = m.actualBoundingBoxDescent; }
   }
   cache.set(i, L);
   return L;
 }
 
 function drawPanel(L, alpha) {
-  const W = cv.width, base = W * +$('size').value / 100, pad = base * 0.4, tipFs = base * 0.27;
-  const showTips = $('tips').checked && L.seg;
-  const arLH = L.arFs * 1.75, trLH = L.trFs * 1.45;
-  const h = L.seg ? L.ar.length * arLH + L.tr.length * trLH + (showTips ? tipFs * 2 : 0) + pad * 2 : base * 1.6;
-  const top = cv.height * 0.03, gap = tipFs * 0.9;
+  const W = cv.width, base = W * +$('size').value / 100, pad = base * 0.35, tipFs = base * 0.27, gap = tipFs * 0.9;
+  const top = cv.height * 0.03;
+  if (!L.seg) {
+    const h = base * 1.6, pw = W * 0.7;
+    ctx.globalAlpha = alpha; ctx.fillStyle = 'rgba(8,12,10,0.62)';
+    ctx.beginPath(); ctx.roundRect((W - pw) / 2, top, pw, h, base * 0.4); ctx.fill();
+    ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = LAT(base * 0.45, 600); ctx.fillStyle = '#c9a54a';
+    ctx.fillText('✓ Klart – tryck Stoppa', W / 2, top + h / 2);
+    ctx.globalAlpha = 1; return top + h;
+  }
   ctx.font = LAT(tipFs, 600);
-  const parts = showTips ? L.seg.tips.map(r => ({ t: '● ' + r.n, c: r.c })).concat({ t: (L.seg.tips.length ? '·  ' : '') + L.seg.hint, c: '#c3cbc6' }) : [];
-  const tipsW = parts.reduce((a, p) => a + ctx.measureText(p.t).width, 0) + gap * (parts.length - 1);
+  const parts = playing ? [{ t: '▶ Lyssna på recitatören…', c: '#c9a54a' }]
+    : $('tips').checked ? L.seg.tips.map(r => ({ t: '● ' + r.n, c: r.c })).concat({ t: (L.seg.tips.length ? '·  ' : '') + L.seg.hint, c: '#c3cbc6' }) : [];
+  const tipsW = parts.reduce((a, p) => a + ctx.measureText(p.t).width, 0) + gap * Math.max(0, parts.length - 1);
+
+  // heights from real ink extents, so lines never overlap
+  const gapA = L.arFs * 0.3, gapT = L.trFs * 0.35;
+  const stack = (lines, g) => lines.reduce((a, l) => a + l.asc + l.desc, 0) + g * Math.max(0, lines.length - 1);
+  const between = L.ar.length && L.tr.length ? L.arFs * 0.3 : 0;
+  const tipsH = parts.length ? tipFs * 2 : 0;
+  const h = pad * 2 + stack(L.ar, gapA) + between + stack(L.tr, gapT) + tipsH;
   const pw = Math.min(W * 0.96, Math.max(...L.ar.map(l => l.w), ...L.tr.map(l => l.w), tipsW, W * 0.5) + pad * 2);
+
   ctx.globalAlpha = alpha;
   ctx.fillStyle = 'rgba(8,12,10,0.62)';
   ctx.beginPath(); ctx.roundRect((W - pw) / 2, top, pw, h, base * 0.4); ctx.fill();
-  ctx.textBaseline = 'middle';
+  ctx.textBaseline = 'alphabetic';
   let y = top + pad;
 
-  if (!L.seg) {
-    ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.font = LAT(base * 0.5, 600); ctx.fillStyle = '#c9a54a';
-    ctx.fillText('✓ Klart – tryck Stoppa', W / 2, top + h / 2);
-    ctx.globalAlpha = 1; return;
-  }
-  // Arabic, right to left, colored run by run
+  // Arabic, right to left; colored runs are painted by clipping the whole word
   ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.font = AR(L.arFs);
   const sp = ctx.measureText(' ').width;
-  for (const line of L.ar) {
-    let x = W / 2 + line.w / 2; y += arLH / 2;
+  L.ar.forEach((line, i) => {
+    if (i) y += gapA;
+    y += line.asc;
+    let x = W / 2 + line.w / 2;
     for (const it of line.items) {
       ctx.fillStyle = it.word.end ? '#c9a54a' : '#ffffff'; ctx.fillText(it.word.text, x, y);
       for (const s of it.spans) {
-        ctx.save(); ctx.beginPath(); ctx.rect(x - s.x1, y - arLH, s.x1 - s.x0, arLH * 2); ctx.clip();
+        ctx.save(); ctx.beginPath(); ctx.rect(x - s.x1, y - line.asc - 5, s.x1 - s.x0, line.asc + line.desc + 10); ctx.clip();
         ctx.fillStyle = s.c; ctx.fillText(it.word.text, x, y); ctx.restore();
       }
       x -= it.w + sp;
     }
-    y += arLH / 2;
-  }
+    y += line.desc;
+  });
+  y += between;
   // transliteration, left to right, colored per word
   ctx.direction = 'ltr'; ctx.textAlign = 'left'; ctx.font = LAT(L.trFs);
   const tsp = ctx.measureText(' ').width;
-  for (const line of L.tr) {
-    let x = W / 2 - line.w / 2; y += trLH / 2;
+  L.tr.forEach((line, i) => {
+    if (i) y += gapT;
+    y += line.asc;
+    let x = W / 2 - line.w / 2;
     for (const it of line.items) {
       ctx.fillStyle = it.word.end ? '#c9a54a' : it.word.trc ? RULES[it.word.trc].c : '#e9ece9';
       ctx.fillText(it.word.tr, x, y); x += it.w + tsp;
     }
-    y += trLH / 2;
-  }
-  // tips row: rule chips + where to breathe
-  if (showTips) {
-    y += tipFs;
-    ctx.font = LAT(tipFs, 600);
+    y += line.desc;
+  });
+  // tips row: rule chips + where to breathe (or "listen" while the reciter plays)
+  if (parts.length) {
+    y += tipsH / 2 + tipFs * 0.2;
+    ctx.font = LAT(tipFs, 600); ctx.textBaseline = 'middle';
     let x = W / 2 - tipsW / 2;
     for (const p of parts) { ctx.fillStyle = p.c; ctx.fillText(p.t, x, y); x += ctx.measureText(p.t).width + gap; }
   }
@@ -384,6 +428,7 @@ function listen(now) {
   an.getFloatTimeDomainData(buf);
   let s = 0; for (const v of buf) s += v * v;
   level = Math.sqrt(s / buf.length);
+  if (playing || manualPaused) { voiced = 0; silent = 0; return; } // reciter's voice or a pause must not move the text
   floor = Math.min(level, floor * Math.pow(1.2, dt / 1000) + 1e-6); // noise floor: follows quiet moments, rises slowly
   peak = Math.max(level, peak * Math.pow(0.5, dt / 5000));          // recent voice level, half-life 5 s
   // ponytail: energy threshold; a very noisy room may need a sensitivity knob
@@ -398,6 +443,50 @@ function go(d) {
   const n = Math.max(0, Math.min(segs.length, idx + d));
   if (n === idx) return;
   prevIdx = idx; idx = n; shownAt = performance.now(); voiced = 0; silent = 0;
+  stopPlay();
+  if ($('listenMode').value === 'each' && segs[idx]?.first) playAyah(segs[idx]);
+}
+
+// ---------- Reciter (everyayah.com, one mp3 per ayah) ----------
+let playing = null, playId = 0, autoPaused = false, manualPaused = false;
+const audioCache = new Map();
+function getAudio(file) {
+  const url = `https://everyayah.com/data/${$('reciter').value}/${file}.mp3`;
+  if (!audioCache.has(url)) audioCache.set(url, fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(a => ac.decodeAudioData(a)).catch(e => { audioCache.delete(url); throw e; }));
+  return audioCache.get(url);
+}
+async function playAyah(seg) {
+  if (!$('reciter').value || !seg || !ac) return;
+  stopPlay();
+  const id = ++playId;
+  if (rec && rec.state === 'recording') { rec.pause(); autoPaused = true; } // the video keeps only your voice
+  playing = true; updateButtons();
+  let b;
+  try { b = await getAudio(seg.audio); } catch { if (id === playId) endPlay(); return; }
+  if (id !== playId) return;
+  const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination);
+  src.onended = () => { if (id === playId) endPlay(); };
+  playing = src; src.start();
+  const nx = segs.slice(idx + 1).find(g => g.first); if (nx) getAudio(nx.audio).catch(() => {}); // preload next ayah
+}
+function endPlay() {
+  playing = null; voiced = 0; silent = 0;
+  if (autoPaused && rec && rec.state === 'paused') rec.resume();
+  autoPaused = false; updateButtons();
+}
+function stopPlay() {
+  playId++;
+  if (!playing) return;
+  try { playing.stop?.(); } catch {}
+  endPlay();
+}
+function updateButtons() {
+  const active = rec && rec.state !== 'inactive';
+  $('pauseRec').disabled = !active;
+  $('pauseRec').textContent = manualPaused ? '● Fortsätt' : '❚❚ Paus';
+  $('play').hidden = !$('reciter').value;
+  $('play').textContent = playing ? '■ Tyst' : '▶ Lyssna';
 }
 
 function draw(now) {
@@ -407,12 +496,11 @@ function draw(now) {
   ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, W, H); ctx.restore(); // selfie mirror
 
   const t = now - shownAt, OUT = 220, IN = 260;
-  let bottom;
-  if (prevIdx >= 0 && t < OUT) drawPanel(layout(prevIdx), 1 - t / OUT);
-  else bottom = drawPanel(layout(idx), Math.min(1, (t - (prevIdx >= 0 ? OUT : 0)) / IN));
+  const bottom = prevIdx >= 0 && t < OUT ? drawPanel(layout(prevIdx), 1 - t / OUT)
+    : drawPanel(layout(idx), Math.min(1, (t - (prevIdx >= 0 ? OUT : 0)) / IN));
 
   // progress + voice meter, small, under the panel
-  const base = W * +$('size').value / 100, y = (bottom || H * 0.2) + base * 0.45;
+  const base = W * +$('size').value / 100, y = bottom + base * 0.45;
   ctx.direction = 'ltr'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = LAT(base * 0.26, 600);
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   ctx.fillText(`${Math.min(idx + 1, segs.length)}/${segs.length}`, W * 0.04, y);
@@ -423,6 +511,9 @@ function draw(now) {
   }
   if (rec && rec.state === 'recording' && Date.now() % 1000 < 600) {
     ctx.fillStyle = '#e74c3c'; ctx.beginPath(); ctx.arc(W * 0.95, y, base * 0.12, 0, 7); ctx.fill();
+  }
+  if (manualPaused) { // only on screen: paused frames are not recorded
+    ctx.textAlign = 'right'; ctx.fillStyle = '#ffffff'; ctx.fillText('❚❚ PAUSAD', W * 0.96, y);
   }
   requestAnimationFrame(draw);
 }
@@ -450,9 +541,32 @@ async function start() {
   video.srcObject = stream; await video.play();
   cv.width = video.videoWidth; cv.height = video.videoHeight;
   cache = new Map(); reset(); showView('stage'); running = true; requestAnimationFrame(draw);
+  saveSettings(); updateButtons(); autoListen();
   try { wake = await navigator.wakeLock?.request('screen'); } catch {}
 }
-function reset() { idx = 0; prevIdx = -1; shownAt = performance.now(); voiced = 0; silent = 0; }
+function reset() { stopPlay(); manualPaused = false; idx = 0; prevIdx = -1; shownAt = performance.now(); voiced = 0; silent = 0; }
+const autoListen = () => { if ($('listenMode').value === 'each') playAyah(segs[idx]); };
+
+$('play').onclick = () => playing ? stopPlay() : playAyah(segs[Math.min(idx, segs.length - 1)]);
+$('pauseRec').onclick = () => {
+  if (!rec || rec.state === 'inactive') return;
+  if (!manualPaused) { if (rec.state === 'recording') rec.pause(); manualPaused = true; autoPaused = false; }
+  else { stopPlay(); rec.resume(); manualPaused = false; voiced = 0; silent = 0; }
+  updateButtons();
+};
+
+// remember the settings between visits (this phone only)
+const KEEP = ['from', 'to', 'show', 'split', 'advance', 'pause', 'size', 'tips', 'reciter', 'listenMode'];
+function saveSettings() {
+  try { localStorage.setItem('tilawa', JSON.stringify({ surah: $('surah').value, ...Object.fromEntries(KEEP.map(k => [k, $(k).type === 'checkbox' ? $(k).checked : $(k).value])) })); } catch {}
+}
+function loadSettings() {
+  let s; try { s = JSON.parse(localStorage.getItem('tilawa')); } catch {}
+  if (!s) return;
+  if (s.surah) { $('surah').value = s.surah; $('surah').onchange(); }
+  for (const k of KEEP) if (k in s) $(k).type === 'checkbox' ? ($(k).checked = s[k]) : ($(k).value = s[k]);
+  $('pause').oninput();
+}
 
 cv.onclick = () => go(1);
 $('next').onclick = () => go(1);
@@ -467,7 +581,7 @@ $('pause').oninput = () => $('pauseVal').textContent = (+$('pause').value).toFix
 const pickType = () => ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
 
 $('rec').onclick = () => {
-  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  if (rec && rec.state !== 'inactive') { stopPlay(); rec.stop(); return; }
   const out = cv.captureStream(30);
   stream.getAudioTracks().forEach(t => out.addTrack(t));
   const type = pickType();
@@ -477,6 +591,7 @@ $('rec').onclick = () => {
   rec.onstop = () => showResult(new Blob(chunks, { type: rec.mimeType || type || 'video/webm' }));
   reset(); rec.start(1000);
   $('rec').classList.add('on'); $('rec').textContent = '■ Stoppa';
+  updateButtons(); autoListen();
 };
 
 let lastUrl = null;
@@ -490,12 +605,13 @@ function showResult(blob) {
   const file = new File([blob], name, { type: blob.type });
   $('share').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
   $('share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
+  manualPaused = false; updateButtons();
   running = false; showView('result');
 }
 
 function stopCamera() {
-  running = false;
-  if (rec && rec.state === 'recording') { rec.onstop = null; rec.stop(); }
+  running = false; stopPlay();
+  if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); }
   stream?.getTracks().forEach(t => t.stop()); stream = null; an = null;
   wake?.release().catch(() => {}); wake = null;
 }
