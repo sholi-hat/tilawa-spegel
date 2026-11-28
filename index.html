@@ -665,7 +665,7 @@ $('rec').onclick = () => {
   chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec.onstop = () => showResult(new Blob(chunks, { type: rec.mimeType || type || 'video/webm' }));
-  reset(); rec.start(); // one whole file: Safari can't preview a video saved in pieces
+  reset(); rec.start(1000); // 1 s slices: Safari's mp4 without a timeslice freezes the picture at ~13 s (WebKit bug 315091)
   $('rec').classList.add('on'); $('rec').textContent = '■ Stoppa';
   updateButtons(); autoListen();
 };
